@@ -369,7 +369,7 @@ input[type=color]{padding:4px}
   </section>
 
   <section class="view" id="v-reglages" hidden>
-   <div class="top"><div><h1>Réglages et sauvegarde</h1><p class="sub" id="storeInfo">—</p><p style="font-size:12px;opacity:.6;margin-top:4px">Version 3.4 · 21/11/2026</p></div></div>
+   <div class="top"><div><h1>Réglages et sauvegarde</h1><p class="sub" id="storeInfo">—</p><p style="font-size:12px;opacity:.6;margin-top:4px">Version 3.5 · 03/12/2026</p></div></div>
    <div class="set">
     <div class="card"><h2>Prix par défaut</h2><p>Proposés quand une bobine n'a pas encore de prix. Chaque référence retient ensuite son dernier prix d'achat et de vente.</p>
      <div class="fg"><label>Achat (€/kg)<input id="defBuy" inputmode="decimal" placeholder="ex. 15"></label><label>Revente (€/kg)<input id="defSell" inputmode="decimal" placeholder="ex. 25"></label></div></div>
@@ -382,8 +382,8 @@ input[type=color]{padding:4px}
      <p class="cst" id="cloudSt">—</p></div>
     <div class="card"><h2>Sauvegarde</h2><p>Fichier JSON avec tout le stock et l'historique. À garder en lieu sûr, ou pour passer d'un appareil à l'autre.</p>
      <div class="row"><button class="btn pri" id="expJson">Exporter</button><label class="btn">Importer<input type="file" id="impJson" accept=".json,application/json" hidden></label></div></div>
-    <div class="card"><h2>Export Excel</h2><p>Stock actuel ou historique au format CSV (séparateur point-virgule), s'ouvre directement dans Excel.</p>
-     <div class="row"><button class="btn pri" id="saleBtn2">Fiche de vente PDF</button><button class="btn" id="expCsv">Stock CSV</button><button class="btn" id="expHist">Historique CSV</button></div></div>
+    <div class="card"><h2>Export Excel</h2><p><b>Stock Excel</b> : un tableau mis en forme avec le stock, la couleur, la marque, la matière et le prix. Les CSV contiennent toutes les données.</p>
+     <div class="row"><button class="btn" id="saleBtn2">Fiche de vente PDF</button><button class="btn pri" id="expXlsx">Stock Excel</button><button class="btn" id="expCsv">Stock CSV</button><button class="btn" id="expHist">Historique CSV</button></div></div>
     <div class="card"><h2>Base filaments</h2><p id="dbInfo">—</p></div>
     <div class="card"><h2>Remise à zéro</h2><p>Efface toutes les bobines et l'historique de cet appareil. Fais d'abord une sauvegarde.</p>
      <div class="row"><button class="btn dng" id="wipe">Tout effacer</button></div></div>
@@ -1033,6 +1033,57 @@ $('#saleClose').onclick=()=>{$('#sale').hidden=true;document.body.style.overflow
 $('#salePrint').onclick=()=>{const t=document.title;document.title=(saleCfg.t||'Fiche de vente').replace(/[^\wÀ-ÿ -]/g,'')+' '+stamp();
  if(window.claude){toast('L\'impression est bloquée dans cette vue : ouvre l\'app en ligne')}else window.print();setTimeout(()=>document.title=t,1500)};
 $('#expJson').onclick=()=>{saveFile(`stock-filament-${stamp()}.json`,JSON.stringify({app:'stock-filament-3d',v:1,at:Date.now(),spools:[...spools.values()],moves},null,1),'application/json');toast('Sauvegarde exportée')};
+/* ---------- export Excel (.xlsx natif, sans librairie) ---------- */
+const xlsx=(()=>{const T=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[n]=c>>>0}
+ const crc=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=T[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+ const zip=files=>{const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  for(const[name,txt]of files){const nb=enc.encode(name),d=enc.encode(txt),c=crc(d),h=new DataView(new ArrayBuffer(30));
+   h.setUint32(0,0x04034b50,1);h.setUint16(4,20,1);h.setUint16(8,0,1);h.setUint32(14,c,1);h.setUint32(18,d.length,1);h.setUint32(22,d.length,1);h.setUint16(26,nb.length,1);
+   parts.push(new Uint8Array(h.buffer),nb,d);const ch=new DataView(new ArrayBuffer(46));
+   ch.setUint32(0,0x02014b50,1);ch.setUint16(4,20,1);ch.setUint16(6,20,1);ch.setUint32(16,c,1);ch.setUint32(20,d.length,1);ch.setUint32(24,d.length,1);ch.setUint16(28,nb.length,1);ch.setUint32(42,off,1);
+   cen.push(new Uint8Array(ch.buffer),nb);off+=30+nb.length+d.length}
+  const cs=cen.reduce((a,b)=>a+b.length,0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,1);e.setUint16(8,files.length,1);e.setUint16(10,files.length,1);e.setUint32(12,cs,1);e.setUint32(16,off,1);
+  return new Blob([...parts,...cen,new Uint8Array(e.buffer)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})};
+ const x=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
+ const col=i=>String.fromCharCode(65+i);
+ return({title,sub,head,rows,widths,total,swatch})=>{
+  // rows: [{hex,cells:[...]}], cells: string | number ; types per column in head: {t:'s'|'n'|'eur'}
+  const hexes=[...new Set(rows.map(r=>r.hex).filter(Boolean))];
+  const fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FF1F2937"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFF3F4F6"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFE6F4EE"/></patternFill></fill>',...hexes.map(h=>`<fill><patternFill patternType="solid"><fgColor rgb="FF${h}"/></patternFill></fill>`)];
+  const B='<border><left style="thin"><color rgb="FFD1D5DB"/></left><right style="thin"><color rgb="FFD1D5DB"/></right><top style="thin"><color rgb="FFD1D5DB"/></top><bottom style="thin"><color rgb="FFD1D5DB"/></bottom></border>';
+  const xf=(f,fi,bd,nf,al)=>`<xf numFmtId="${nf}" fontId="${f}" fillId="${fi}" borderId="${bd}" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment vertical="center"${al?` horizontal="${al}"`:''}/></xf>`;
+  const xfs=[xf(0,0,0,0),xf(1,0,0,0),xf(4,0,0,0),xf(2,2,1,0),xf(2,2,1,0,'center'),xf(2,2,1,0,'right'),
+   xf(0,0,1,0),xf(0,0,1,1,'center'),xf(0,0,1,164,'right'),xf(0,3,1,0),xf(0,3,1,1,'center'),xf(0,3,1,164,'right'),
+   xf(3,4,1,0),xf(3,4,1,1,'center'),xf(3,4,1,164,'right'),...hexes.map((h,i)=>xf(0,5+i,1,0))];
+  const st={title:1,sub:2,h:3,hc:4,hr:5,s:6,n:7,eur:8,tot:12};const sw=h=>15+hexes.indexOf(h);
+  const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00\\ &quot;€&quot;"/></numFmts><fonts count="5"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="18"/><color rgb="FF111827"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><i/><sz val="10"/><color rgb="FF6B7280"/><name val="Calibri"/></font></fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="2"><border/>${B}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const c=(r,i,v,s,num)=>v===''||v==null?`<c r="${col(i)}${r}" s="${s}"/>`:num?`<c r="${col(i)}${r}" s="${s}"><v>${+v}</v></c>`:`<c r="${col(i)}${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  const off=swatch?1:0,H=4,last=col(head.length-1+off);let out=[];
+  out.push(`<row r="1" ht="30" customHeight="1">${c(1,0,title,st.title)}</row>`,`<row r="2">${c(2,0,sub,st.sub)}</row>`);
+  out.push(`<row r="${H}" ht="24" customHeight="1">${swatch?c(H,0,'',st.h):''}${head.map((h,i)=>c(H,i+off,h.l,h.t==='s'?st.h:h.t==='n'?st.hc:st.hr)).join('')}</row>`);
+  rows.forEach((r,k)=>{const R=H+1+k,z=k%2?3:0;out.push(`<row r="${R}" ht="20" customHeight="1">${swatch?c(R,0,'',r.hex?sw(r.hex):st.s+z):''}${r.cells.map((v,i)=>{const t=head[i].t;return c(R,i+off,v,(t==='s'?st.s:t==='n'?st.n:st.eur)+z,t!=='s'&&v!=='')}).join('')}</row>`)});
+  const TR=H+1+rows.length;
+  if(total)out.push(`<row r="${TR}" ht="22" customHeight="1">${swatch?c(TR,0,'',st.tot):''}${head.map((h,i)=>{const t=total[i];if(t==='SUM'){const L=col(i+off);return`<c r="${L}${TR}" s="${h.t==='n'?st.tot+1:st.tot+2}"><f>SUBTOTAL(9,${L}${H+1}:${L}${TR-1})</f></c>`}return c(TR,i+off,t??'',st.tot)}).join('')}</row>`);
+  const cols=(swatch?[3.5]:[]).concat(widths).map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('');
+  const sheet=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="${H}" topLeftCell="A${H+1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${cols}</cols><sheetData>${out.join('')}</sheetData>${rows.length?`<autoFilter ref="A${H}:${last}${H+rows.length}"/>`:''}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+  const wb=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Stock" sheetId="1" r:id="rId1"/></sheets>${rows.length?`<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Stock!$A$${H}:$${last}$${H+rows.length}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">Stock!$${H}:$${H}</definedName></definedNames>`:''}</workbook>`;
+  return zip([['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+   ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+   ['xl/workbook.xml',wb],
+   ['xl/_rels/workbook.xml.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+   ['xl/styles.xml',styles],['xl/worksheets/sheet1.xml',sheet]])}})();
+const saveBlob=(name,blob)=>{
+ if(window.AndroidBridge&&AndroidBridge.saveFile){const r=new FileReader();r.onload=()=>AndroidBridge.saveFile(name,blob.type,String(r.result).split(',')[1]);r.readAsDataURL(blob);return}
+ if(window.claude){toast('Téléchargement bloqué dans cette vue : ouvre l\'app en ligne');return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000)};
+const expXlsx=()=>{const list=[...spools.values()].filter(s=>(s.qty||0)>0).sort((a,b)=>(a.brand||'').localeCompare(b.brand||'','fr')||(a.material||'').localeCompare(b.material||'','fr')||(a.color||'').localeCompare(b.color||'','fr'));
+ const rows=list.map(s=>{const pk=s.sell||defSell||s.cost||0,p=pk?Math.round(pk*kgOf(s)*100)/100:'';const h=String(s.hex||'').replace('#','').toUpperCase();
+  return{hex:/^[0-9A-F]{6}$/.test(h)?h:'',cells:[s.qty||0,s.color||'—',s.brand||'—',s.material||'—',p]}});
+ const n=list.reduce((a,s)=>a+(s.qty||0),0);
+ const blob=xlsx({title:'Stock filament',sub:`Au ${new Date().toLocaleDateString('fr-BE')} · ${list.length} références · ${n} bobines`,swatch:true,
+  head:[{l:'Stock',t:'n'},{l:'Couleur',t:'s'},{l:'Marque',t:'s'},{l:'Matière',t:'s'},{l:'Prix / bobine',t:'eur'}],widths:[9,26,20,14,15],rows,total:['SUM','Total bobines','','','']});
+ saveBlob(`stock-filament-${stamp()}.xlsx`,blob);toast(`Excel exporté : ${list.length} références`)};
+$('#expXlsx').onclick=expXlsx;
 $('#expCsv').onclick=()=>saveFile(`stock-filament-${stamp()}.csv`,csv([['Code','Marque','Matière','Gamme','Couleur','Teinte','Diamètre','Poids (g)','Stock','Seuil mini','Emplacement','Coût moyen €/kg','Prix revente €/kg','Valeur stock €'],...[...spools.values()].map(s=>[s.code,s.brand,s.material,s.line,s.color,s.hex,s.diameter,s.weight,s.qty||0,s.min||0,s.loc,pfmt(s.cost),pfmt(s.sell),pfmt((s.qty||0)*kgOf(s)*(s.cost||0))])]),'text/csv');
 $('#expHist').onclick=()=>saveFile(`historique-filament-${stamp()}.csv`,csv([['Date','Type','Quantité','kg','Filament','Marque','Code','Prix €/kg','Montant €','Coût €','Marge €','Usage perso'],...moves.map(m=>[new Date(m.at).toLocaleString('fr-BE'),m.type,m.n,pfmt(m.kg),m.label,m.brand,m.code,pfmt(m.price),pfmt(m.amount),pfmt(m.cost),m.margin!=null?String(Math.round(m.margin*100)/100).replace('.',','):'',m.use?'oui':''])]),'text/csv');
 $('#impJson').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
